@@ -22,6 +22,8 @@ export const metadata = {
   },
   description: DESCRIPTION,
   applicationName: "UK CliffWatch",
+  // Pages reached from here must not get the household's answers in the address.
+  referrer: "strict-origin",
   keywords: [
     "benefit cliff",
     "marginal tax rate",
