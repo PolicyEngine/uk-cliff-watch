@@ -164,7 +164,9 @@ export default function RootLayout({ children }) {
       <body className={inter.className}>
         <PolicyEngineShell
           country="uk"
-          headerProps={{ className: "cliffwatch-pe-header" }}
+          // No country menu: it copies the whole address, with the household's
+          // answers, to the other country's page.
+          headerProps={{ className: "cliffwatch-pe-header", countries: [] }}
           footerProps={{ className: "cliffwatch-pe-footer" }}
         >
           {children}
