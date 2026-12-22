@@ -7,8 +7,11 @@ name = "uk-cliff-watch"
 version = "0.1.0"
 description = "Dynamic benefit-cliff and marginal-rate explorer for UK households, built on PolicyEngine-UK."
 requires-python = ">=3.11"
+# Exact versions, so a rebuild gives the same calculator. Change them here, in
+# requirements.txt and in uv.lock together, then test the page's calculations.
 dependencies = [
-    "policyengine-uk>=2.88.0",
+    "policyengine-core==3.49.37",
+    "policyengine-uk==3.11.1",
 ]
 
 [project.optional-dependencies]

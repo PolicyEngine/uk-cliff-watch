@@ -1,1 +1,3 @@
-policyengine-uk>=2.88.0
+# Keep in sync with pyproject.toml.
+policyengine-core==3.49.37
+policyengine-uk==3.11.1
