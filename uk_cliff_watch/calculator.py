@@ -35,6 +35,11 @@ from uk_cliff_watch.config import (
     TAX_COMPONENTS,
     council_tax_for_band,
 )
+from uk_cliff_watch.number_inputs import (
+    NumberInputError,
+    parse_number_text,
+    read_number_inputs,
+)
 
 
 class CalculatorDependencyError(RuntimeError):
@@ -106,6 +111,14 @@ def _load_simulation():
             "policyengine-uk is not installed. Run `pip install -r requirements.txt`."
         ) from exc
     return Simulation
+
+
+def _new_simulation(situation: dict[str, Any]) -> Any:
+    """Build the simulation, after checking that number inputs are numbers."""
+    Simulation = _load_simulation()
+    from policyengine_uk.tax_benefit_system import system
+
+    return Simulation(situation=read_number_inputs(situation, system))
 
 
 def _as_float_list(value: Any) -> list[float]:
@@ -428,12 +441,11 @@ def _apply_ca_cliff(
 # Single-household calculation (with cliff + EMTR)                             #
 # --------------------------------------------------------------------------- #
 def _simulate_point(payload: HouseholdInput) -> dict[str, Any]:
-    Simulation = _load_simulation()
     situation = _build_situation(
         payload, vary_income=False, point_count=1, min_earnings=0,
         max_earnings=int(payload.earned_income),
     )
-    simulation = Simulation(situation=situation)
+    simulation = _new_simulation(situation)
     year = payload.year
 
     market_income = _calc(simulation, "household_market_income", year)
@@ -614,10 +626,9 @@ def calculate_income_series(payload: HouseholdInput, *,
         aligned_max = aligned_min + eff_step
     point_count = max(2, ((aligned_max - aligned_min) // eff_step) + 1)
 
-    Simulation = _load_simulation()
     situation = _build_situation(payload, vary_income=True, point_count=point_count,
                                  min_earnings=aligned_min, max_earnings=aligned_max)
-    simulation = Simulation(situation=situation)
+    simulation = _new_simulation(situation)
     year = payload.year
 
     earnings = _normalize(_calc_array(simulation, "employment_income", year), point_count)
@@ -798,27 +809,48 @@ def calculate_household_types(payload: HouseholdInput) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Payload parsing + CLI                                                        #
 # --------------------------------------------------------------------------- #
+def read_number(value: Any, name: str) -> int | float:
+    """Read a request's number, or number text such as "1200"."""
+    number = parse_number_text(value) if isinstance(value, str) else value
+    try:
+        if isinstance(number, (int, float)) and math.isfinite(number):
+            return number
+    except OverflowError:  # an integer too large to be a float
+        pass
+    raise NumberInputError(f"`{name}` must be a number.")
+
+
+def _read_amount(record: dict[str, Any], name: str, place: str = "") -> float:
+    """Read an amount that is 0 when it is missing or null."""
+    value = record.get(name)
+    return 0.0 if value is None else float(read_number(value, place + name))
+
+
 def household_input_from_dict(data: dict[str, Any]) -> HouseholdInput:
     def numeric(field_name: str) -> float:
-        return float(data.get(field_name, 0) or 0)
+        return _read_amount(data, field_name)
 
-    people = tuple(
-        HouseholdMemberInput(
-            age=int(person["age"]),
-            kind=str(person.get("kind") or ("child" if int(person["age"]) < 18 else "adult")),
+    def member(person: dict[str, Any], place: str) -> HouseholdMemberInput:
+        age = int(read_number(person.get("age"), f"{place}age"))
+        return HouseholdMemberInput(
+            age=age,
+            kind=str(person.get("kind") or ("child" if age < 18 else "adult")),
             is_disabled=bool(person.get("is_disabled", False)),
             is_blind=bool(person.get("is_blind", False)),
             is_full_time_student=bool(person.get("is_full_time_student", False)),
             is_pregnant=bool(person.get("is_pregnant", False)),
             is_carer=bool(person.get("is_carer", False)),
-            care_hours=float(person.get("care_hours", 0) or 0),
+            care_hours=_read_amount(person, "care_hours", place),
         )
-        for person in data.get("people", [])
+
+    people = tuple(
+        member(person, f"people[{index}].")
+        for index, person in enumerate(data.get("people", []))
     )
     return HouseholdInput(
         region=data["region"],
         earned_income=numeric("earned_income"),
-        year=int(data.get("year", DEFAULT_YEAR)),
+        year=int(read_number(data.get("year", DEFAULT_YEAR), "year")),
         people=people,
         household_type=data.get("household_type"),
         rent_annual=numeric("rent_annual"),

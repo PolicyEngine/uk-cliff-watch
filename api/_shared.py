@@ -15,6 +15,7 @@ from uk_cliff_watch.calculator import (
     calculate_income_series,
     calculate_region_comparison,
     household_input_from_dict,
+    read_number,
 )
 from uk_cliff_watch.config import (
     BENEFIT_COMPONENTS,
@@ -32,6 +33,7 @@ from uk_cliff_watch.config import (
     REGION_INFO,
     TAX_COMPONENTS,
 )
+from uk_cliff_watch.number_inputs import NumberInputError
 
 
 def _serialize(payload: HouseholdInput) -> str:
@@ -40,6 +42,18 @@ def _serialize(payload: HouseholdInput) -> str:
 
 def parse_household_payload(raw: dict[str, Any]) -> HouseholdInput:
     return household_input_from_dict(raw)
+
+
+def parse_series_options(raw: dict[str, Any]) -> dict[str, int]:
+    defaults = {
+        "min_earned_income": 0,
+        "max_earned_income": DEFAULT_SERIES_MAX_EARNINGS,
+        "step": DEFAULT_SERIES_STEP,
+    }
+    return {
+        name: int(read_number(raw.get(name, default), name))
+        for name, default in defaults.items()
+    }
 
 
 def metadata_response() -> dict[str, Any]:
@@ -155,6 +169,13 @@ def send_json(handler: BaseHTTPRequestHandler, payload: Any, status_code: int = 
 
 def send_error_json(handler: BaseHTTPRequestHandler, status_code: int, message: str) -> None:
     send_json(handler, {"error": message}, status_code=status_code, cache_control="no-store")
+
+
+def send_calculation_error(handler: BaseHTTPRequestHandler, exc: Exception) -> None:
+    if isinstance(exc, NumberInputError):
+        send_error_json(handler, 400, str(exc))
+    else:
+        send_error_json(handler, 500, f"Calculation failed: {exc}")
 
 
 def handle_options(handler: BaseHTTPRequestHandler) -> None:

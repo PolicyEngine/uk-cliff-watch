@@ -11,7 +11,7 @@ from api._shared import (  # noqa: E402
     handle_options,
     parse_household_payload,
     read_json_body,
-    send_error_json,
+    send_calculation_error,
     send_json,
 )
 
@@ -25,6 +25,6 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801
             payload = read_json_body(self)
             result = compute_household_types(parse_household_payload(payload))
         except Exception as exc:  # noqa: BLE001
-            send_error_json(self, 500, f"Calculation failed: {exc}")
+            send_calculation_error(self, exc)
             return
         send_json(self, result, cache_control="no-store")

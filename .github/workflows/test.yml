@@ -21,3 +21,13 @@ jobs:
           node-version: 24
       - name: Run the frontend's unit tests
         run: node --test 'src/**/*.test.js'
+
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Run the server's tests on the locked versions
+        run: uv run --frozen --extra dev pytest
