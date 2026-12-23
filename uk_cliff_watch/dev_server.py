@@ -10,8 +10,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from api._shared import (  # noqa: E402
-    DEFAULT_SERIES_MAX_EARNINGS,
-    DEFAULT_SERIES_STEP,
     compute_household,
     compute_household_types,
     compute_regions,
@@ -19,7 +17,9 @@ from api._shared import (  # noqa: E402
     handle_options,
     metadata_response,
     parse_household_payload,
+    parse_series_options,
     read_json_body,
+    send_calculation_error,
     send_error_json,
     send_json,
 )
@@ -43,9 +43,7 @@ class DevApiHandler(BaseHTTPRequestHandler):
             elif self.path == "/api/series":
                 response = compute_series(
                     parse_household_payload(payload),
-                    min_earned_income=int(payload.get("min_earned_income", 0)),
-                    max_earned_income=int(payload.get("max_earned_income", DEFAULT_SERIES_MAX_EARNINGS)),
-                    step=int(payload.get("step", DEFAULT_SERIES_STEP)),
+                    **parse_series_options(payload),
                 )
             elif self.path == "/api/regions":
                 response = compute_regions(parse_household_payload(payload))
@@ -55,7 +53,7 @@ class DevApiHandler(BaseHTTPRequestHandler):
                 send_error_json(self, 404, f"Unknown route: {self.path}")
                 return
         except Exception as exc:  # noqa: BLE001
-            send_error_json(self, 500, f"Calculation failed: {exc}")
+            send_calculation_error(self, exc)
             return
         send_json(self, response, cache_control="no-store")
 
