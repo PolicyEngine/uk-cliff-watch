@@ -820,31 +820,32 @@ def read_number(value: Any, name: str) -> int | float:
     raise NumberInputError(f"`{name}` must be a number.")
 
 
-def _read_amount(record: dict[str, Any], name: str) -> float:
+def _read_amount(record: dict[str, Any], name: str, place: str = "") -> float:
     """Read an amount that is 0 when it is missing or null."""
     value = record.get(name)
-    return 0.0 if value is None else float(read_number(value, name))
+    return 0.0 if value is None else float(read_number(value, place + name))
 
 
 def household_input_from_dict(data: dict[str, Any]) -> HouseholdInput:
     def numeric(field_name: str) -> float:
         return _read_amount(data, field_name)
 
-    def age(person: dict[str, Any]) -> int:
-        return int(read_number(person.get("age"), "age"))
-
-    people = tuple(
-        HouseholdMemberInput(
-            age=age(person),
-            kind=str(person.get("kind") or ("child" if age(person) < 18 else "adult")),
+    def member(person: dict[str, Any], place: str) -> HouseholdMemberInput:
+        age = int(read_number(person.get("age"), f"{place}age"))
+        return HouseholdMemberInput(
+            age=age,
+            kind=str(person.get("kind") or ("child" if age < 18 else "adult")),
             is_disabled=bool(person.get("is_disabled", False)),
             is_blind=bool(person.get("is_blind", False)),
             is_full_time_student=bool(person.get("is_full_time_student", False)),
             is_pregnant=bool(person.get("is_pregnant", False)),
             is_carer=bool(person.get("is_carer", False)),
-            care_hours=_read_amount(person, "care_hours"),
+            care_hours=_read_amount(person, "care_hours", place),
         )
-        for person in data.get("people", [])
+
+    people = tuple(
+        member(person, f"people[{index}].")
+        for index, person in enumerate(data.get("people", []))
     )
     return HouseholdInput(
         region=data["region"],

@@ -11,6 +11,7 @@ import pytest
 from policyengine_uk.tax_benefit_system import system
 
 from api import calculate, households, regions, series
+from api._shared import parse_series_options
 from uk_cliff_watch import calculator
 from uk_cliff_watch.dev_server import DevApiHandler
 from uk_cliff_watch.number_inputs import (
@@ -50,11 +51,12 @@ REQUEST = {
     "other_unearned_income": 100,
     "people": [
         {"kind": "adult", "age": 35, "is_carer": True, "care_hours": 40},
-        {"kind": "adult", "age": 36},
+        {"kind": "adult", "age": 36, "is_carer": True, "care_hours": 37},
         {"kind": "child", "age": 4},
     ],
 }
-SERIES = {"min_earned_income": 0, "max_earned_income": 60000, "step": 1000}
+# A top above the shortest range the app will draw, so it reaches the model.
+SERIES = {"min_earned_income": 3000, "max_earned_income": 120000, "step": 1000}
 ROUTES = {
     "calculate": calculate.handler,
     "series": series.handler,
@@ -124,8 +126,20 @@ def test_read_number_inputs_refuses_text_wherever_it_is(household):
     assert "abc" not in str(error.value)
 
 
-@pytest.mark.parametrize("field", ["min", "max", "count", "index", "other"])
-def test_axis_text_is_a_number_but_for_its_name_and_period(field):
+@pytest.mark.parametrize(
+    "value", ["person", "Earnings ($)", "3", 3, None, ["abc"], {"a": "abc"}]
+)
+def test_an_axis_field_the_model_does_not_read_is_left_alone(value):
+    axis = {"name": "employment_income", "min": 0, "max": 9, "count": 2}
+    household = {"axes": [[axis | {"target": value}]]}
+    given = copy.deepcopy(household)
+
+    assert read_number_inputs(household, system) == given
+    assert household == given
+
+
+@pytest.mark.parametrize("field", ["min", "max", "count", "index"])
+def test_text_in_an_axis_number_field_must_write_a_number(field):
     axis = {
         "name": "employment_income",
         "period": "2026",
@@ -189,8 +203,18 @@ def places(route):
     for name, value in request.items():
         if isinstance(value, int):
             yield request, (name,)
-    yield request, ("people", 0, "age")
-    yield request, ("people", 0, "care_hours")
+    for index, person in enumerate(request["people"]):
+        for name, value in person.items():
+            if type(value) is int:
+                yield request, ("people", index, name)
+
+
+def written(place):
+    """How an error names a place: `savings`, or `people[1].age`."""
+    if len(place) == 1:
+        return place[0]
+    people, index, name = place
+    return f"{people}[{index}].{name}"
 
 
 def with_value(request, place, value):
@@ -224,6 +248,19 @@ def test_number_text_reaches_the_model_as_the_number(
         assert plain == from_text, place
 
 
+def test_number_text_is_read_as_the_number():
+    """Also the values that a route replaces before it uses the model."""
+    plain = calculator.household_input_from_dict(REQUEST)
+    assert (plain.earned_income, plain.people[1].age) == (12000, 36)
+    for request, place in places("calculate"):
+        text = str(value_at(request, place))
+        changed = with_value(request, place, text)
+        assert calculator.household_input_from_dict(changed) == plain, place
+
+    texts = {name: str(value) for name, value in SERIES.items()}
+    assert parse_series_options(texts) == parse_series_options(SERIES) == SERIES
+
+
 @pytest.mark.parametrize("route", ROUTES)
 def test_other_text_is_a_400_that_names_the_input(
     route, post, households_given
@@ -233,7 +270,7 @@ def test_other_text_is_a_400_that_names_the_input(
             status, body = post(route, with_value(request, place, value))
             assert (status, body) == (
                 400,
-                {"error": f"`{place[-1]}` must be a number."},
+                {"error": f"`{written(place)}` must be a number."},
             ), (place, value)
     assert households_given == []
 
@@ -253,14 +290,23 @@ def test_a_missing_or_null_amount_is_zero():
     assert payload.people[0].care_hours == 0
 
 
-def test_the_model_gets_no_text_where_a_number_belongs(households_given):
+@pytest.mark.parametrize(
+    "calculation",
+    [calculator.calculate_household, calculator.calculate_income_series],
+)
+def test_the_model_gets_no_text_where_a_number_belongs(
+    calculation, households_given, monkeypatch
+):
     """The last check, for a household this app builds itself."""
-    payload = calculator.household_input_from_dict(REQUEST)
-    situation = calculator._build_situation(
-        payload, vary_income=False, point_count=1, min_earnings=0, max_earnings=0
-    )
-    situation["people"]["adult_1"]["age"] = {2026: "abc"}
+    build = calculator._build_situation
+
+    def build_with_text(*args, **kwargs):
+        situation = build(*args, **kwargs)
+        situation["people"]["adult_1"]["age"] = {2026: "abc"}
+        return situation
+
+    monkeypatch.setattr(calculator, "_build_situation", build_with_text)
 
     with pytest.raises(NumberInputError, match="people/adult_1/age/2026"):
-        calculator._new_simulation(situation)
+        calculation(calculator.household_input_from_dict(REQUEST))
     assert households_given == []
